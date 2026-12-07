@@ -11,7 +11,8 @@ normalised into [0, 360).
 
 import pytest
 
-from game import collision, map as level, movement
+from game import collision, movement
+from game import map as level
 
 R = movement.PLAYER_RADIUS  # 0.3, the player body radius
 

@@ -7,7 +7,8 @@ solid; a door listed in open_doors is passable.
 
 import pytest
 
-from game import collision, map as level
+from game import collision
+from game import map as level
 
 R = 0.3  # the player body radius used by the game
 
