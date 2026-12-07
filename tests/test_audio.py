@@ -8,12 +8,13 @@ file I/O during generation, and a repo scan for audio asset extensions.
 
 import builtins
 import io
+import itertools
 from array import array
 from pathlib import Path
 
 import pytest
 
-import game.audio as audio
+from game import audio
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,7 +37,7 @@ EXPECTED_NAMES = {
 def _crossings_per_second(samples, start, end):
     """Count sign changes per second in samples[start:end] (a pitch proxy)."""
     seg = samples[start:end]
-    crossings = sum(1 for a, b in zip(seg, seg[1:]) if (a < 0) != (b < 0))
+    crossings = sum(1 for a, b in itertools.pairwise(seg) if (a < 0) != (b < 0))
     return crossings / ((end - start) / audio.SAMPLE_RATE)
 
 
