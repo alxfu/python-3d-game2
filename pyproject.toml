@@ -1,0 +1,17 @@
+[project]
+name = "python-3d-game"
+version = "0.0.0"
+description = "A small first-person 3D game in Python with one level"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [".worktrees"]
