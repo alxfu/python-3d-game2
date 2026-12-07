@@ -52,11 +52,12 @@ def test_body_center_in_floor_cell_clear_of_walls_does_not_overlap():
 
 def test_body_touching_wall_face_exactly_does_not_overlap():
     # Edge case: distance exactly equal to the radius is touching, not
-    # overlapping. Cell (0, 3) is '#'; its face is x = 1.0. A body at
-    # (1.5, 3.5) with radius 0.5 touches that face exactly — 0.5 and 0.25
-    # are exact in binary floating point, so this pins the strict
-    # inequality: touching must NOT count as overlap (sliding depends on it).
-    assert collision.overlaps_solid(1.5, 3.5, 0.5) is False
+    # overlapping. Wall cell (7, 2) is '#'; its west face is x = 7.0. A
+    # body at (6.5, 2.5) with radius 0.5 touches that face exactly, and
+    # (7, 2) is inside the scan range, so this pins the strict inequality:
+    # touching must NOT count as overlap (sliding along a wall depends on
+    # it). 0.5 and 0.25 are exact in binary floating point.
+    assert collision.overlaps_solid(6.5, 2.5, 0.5) is False
 
 
 def test_body_just_past_touching_wall_face_overlaps():
