@@ -1,4 +1,5 @@
-"""T005/T006: DDA raycast, door occlusion, z-buffer, floor/ceiling textures.
+"""T005/T006/T007: DDA raycast, door occlusion, z-buffer, floor/ceiling
+textures and billboarded sprites with z-buffer occlusion.
 
 Expected values are hand-computed from the approved level grid (spec.md
 "Level layout") and the module's geometry (60-degree FOV camera plane,
@@ -261,4 +262,117 @@ def test_render_frame_reads_no_files(monkeypatch):
 
     monkeypatch.setattr(builtins, "open", no_open)
     frame, _ = renderer.render_frame(START, 0.0, W, H)
+    assert len(frame) == H
+
+
+# --- T007: billboarded sprites with z-buffer occlusion -----------------
+
+# Code-computed sprite colours (game.sprites), hand-verified against the
+# sprite designs pinned by tests/test_sprites.py. The renderer must paint
+# these at the projected screen positions and skip the transparency
+# sentinel (0, 0, 0).
+HEALTH_CORE = (140, 255, 160)   # health cell bright core (GREEN_BRIGHT)
+SHIMMER_CORE = (170, 110, 230)  # shimmer bright core (VIOLET_LIGHT)
+
+
+def test_sprite_in_front_of_a_wall_is_drawn_at_its_projected_position():
+    # AC1: a health cell at (6.5,3.5), 3 cells east of the start, projects to
+    # the screen centre (depth 3.0 -> spriteHeight 80, rows 80..159, cols
+    # 120..199). Its centre pixel is the bright green core; without the sprite
+    # that pixel is the closed-door texture.
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    assert frame[H // 2][CENTER] in DOOR_COLORS  # sanity: door behind
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("health cell", 6.5, 3.5)], W, H)
+    assert frame[H // 2][CENTER] == HEALTH_CORE
+
+
+def test_closed_door_occludes_a_sprite_behind_it():
+    # Z-buffer occlusion: a health cell at (10.5,3.5) is 7 cells east, behind
+    # the closed door (8,3) whose centre-column depth is 4.5. The sprite depth
+    # 7.0 > 4.5, so it is hidden and the centre pixel stays door texture.
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("health cell", 10.5, 3.5)], W, H)
+    assert frame[H // 2][CENTER] in DOOR_COLORS
+    assert frame[H // 2][CENTER] != HEALTH_CORE
+
+
+def test_open_door_reveals_the_sprite_behind_it():
+    # Z-buffer + door state: opening (8,3) pushes the centre depth to 8.5 (the
+    # pillar behind), so the sprite at depth 7.0 is now in front and its green
+    # core shows at the screen centre.
+    frame, z = renderer.render_frame(START, 0.0, W, H, open_doors={(8, 3)})
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("health cell", 10.5, 3.5)], W, H)
+    assert frame[H // 2][CENTER] == HEALTH_CORE
+
+
+def test_sprite_behind_the_camera_is_not_drawn():
+    # Edge: a sprite at (1.5,3.5) is behind the player facing east (depth
+    # -2.0). It is skipped; the frame is identical to a no-sprite render.
+    plain, _ = renderer.render_frame(START, 0.0, W, H)
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("health cell", 1.5, 3.5)], W, H)
+    assert frame == plain
+
+
+def test_transparent_sprite_pixels_show_the_background():
+    # AC1/AC4: the health cell's corner texel (0,0) is the transparency
+    # sentinel, so the sprite's top-left screen pixel (row 80, col 120) keeps
+    # the background, while the opaque centre shows the green core.
+    plain, _ = renderer.render_frame(START, 0.0, W, H)
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("health cell", 6.5, 3.5)], W, H)
+    assert frame[80][120] == plain[80][120]        # transparent corner
+    assert frame[H // 2][CENTER] == HEALTH_CORE     # opaque core
+
+
+def test_nearer_sprite_is_drawn_over_a_farther_one():
+    # AC1 billboarding: a health cell at depth 2.0 and a shimmer at depth 3.0
+    # both project to the screen centre. Passed nearest-first, the renderer
+    # must still draw farthest-first so the nearer health cell's green core
+    # wins the centre pixel (a near-to-far draw would leave it violet).
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    renderer.draw_sprites(frame, z, START, 0.0, [
+        ("health cell", 5.5, 3.5),   # depth 2.0, nearer
+        ("Shimmer", 6.5, 3.5),       # depth 3.0, farther
+    ], W, H)
+    assert frame[H // 2][CENTER] == HEALTH_CORE
+
+
+def test_sprite_off_center_is_projected_to_its_screen_column():
+    # AC1: a health cell at (16.5,20.0) seen from (14.5,20.5) facing east
+    # projects to screen column 90 (depth 2.0, spriteHeight 120), not the
+    # centre column. Its centre pixel is the green core; the centre column
+    # shows the wall behind, proving the horizontal projection is real.
+    pos = (14.5, 20.5)
+    frame, z = renderer.render_frame(pos, 0.0, W, H)
+    renderer.draw_sprites(frame, z, pos, 0.0,
+                          [("health cell", 16.5, 20.0)], W, H)
+    assert frame[H // 2][90] == HEALTH_CORE
+    assert frame[H // 2][CENTER] != HEALTH_CORE
+
+
+def test_empty_sprite_list_leaves_the_frame_unchanged():
+    # Edge: no sprites -> the frame is exactly the wall/floor render.
+    plain, _ = renderer.render_frame(START, 0.0, W, H)
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+    renderer.draw_sprites(frame, z, START, 0.0, [], W, H)
+    assert frame == plain
+
+
+def test_draw_sprites_reads_no_files(monkeypatch):
+    # AC4: drawing sprites reads no image files; the grids are code-computed.
+    frame, z = renderer.render_frame(START, 0.0, W, H)
+
+    def no_open(*args, **kwargs):
+        raise AssertionError("draw_sprites must not read files")
+
+    monkeypatch.setattr(builtins, "open", no_open)
+    renderer.draw_sprites(frame, z, START, 0.0,
+                          [("Shimmer", 6.5, 3.5), ("health cell", 5.5, 3.5)],
+                          W, H)
     assert len(frame) == H
