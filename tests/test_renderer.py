@@ -267,12 +267,11 @@ def test_render_frame_reads_no_files(monkeypatch):
 
 # --- T007: billboarded sprites with z-buffer occlusion -----------------
 
-# Code-computed sprite colours (game.sprites), hand-verified against the
-# sprite designs pinned by tests/test_sprites.py. The renderer must paint
-# these at the projected screen positions and skip the transparency
-# sentinel (0, 0, 0).
+# Code-computed sprite colour (game.sprites), hand-verified against the
+# sprite design pinned by tests/test_sprites.py. The renderer must paint
+# it at the projected screen position and skip the transparency sentinel
+# (0, 0, 0).
 HEALTH_CORE = (140, 255, 160)   # health cell bright core (GREEN_BRIGHT)
-SHIMMER_CORE = (170, 110, 230)  # shimmer bright core (VIOLET_LIGHT)
 
 
 def test_sprite_in_front_of_a_wall_is_drawn_at_its_projected_position():
