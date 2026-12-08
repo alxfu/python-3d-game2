@@ -9,10 +9,8 @@ i.e. (3.5, 3.5), facing east (0 degrees), and the four door cells are
 
 import pytest
 
-from game import entities
+from game import entities, movement, renderer
 from game import map as level
-from game import movement, renderer
-
 
 # --- player state established by new_state() --------------------------
 
