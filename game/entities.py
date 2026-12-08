@@ -12,9 +12,8 @@ non-occluding (AC8).
 import math
 from dataclasses import dataclass, field
 
-from game import collision
+from game import collision, movement
 from game import map as level
-from game import movement
 
 # Spec numbers ("Player and weapon numbers", "Pickup placements").
 MAX_HEALTH = 100
