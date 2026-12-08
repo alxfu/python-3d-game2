@@ -43,6 +43,7 @@ def _tex(name):
         _tex_cache[name] = textures.get(name)
     return _tex_cache[name]
 
+
 # Safety bound on DDA steps. The level is enclosed by walls, so a ray always
 # hits well within this; the bound only guards against a degenerate ray.
 _MAX_STEPS = 4 * (level.WIDTH + level.HEIGHT)
