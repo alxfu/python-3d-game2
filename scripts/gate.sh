@@ -6,3 +6,4 @@ export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-dummy}"
 uv run ruff check .
 uv run pytest -q
+uv run python -m game --smoke
