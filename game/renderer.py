@@ -1,13 +1,13 @@
-"""DDA raycast renderer: walls, closed doors and the z-buffer.
+"""DDA raycast renderer: walls, closed doors, floor/ceiling and the z-buffer.
 
 Pure Python, no window or audio dependency (AGENTS.md). ``cast_rays`` and
 ``render_frame`` return plain Python data (RGB tuples / floats), so the whole
 renderer is unit-testable headless.
 
-T005 scope: cast walls and closed doors, fill the per-column z-buffer, and
-draw the wall strips into a frame buffer with flat per-cell colours. Floor and
-ceiling casting (T006) and billboarded sprites (T007) are out of scope; the
-flat colours stand in for the T003 textures until those branches are merged.
+T005 casts walls and closed doors and fills the per-column z-buffer. T006 adds
+per-pixel floor/ceiling casting (row-distance method) and samples the T003
+code-computed textures for walls, floor and ceiling. Billboarded sprites
+(T007) are out of scope.
 
 Angle convention matches ``game.movement``: degrees, 0 = east (+x), increasing
 clockwise because screen y grows downward.
@@ -17,19 +17,31 @@ import math
 from typing import NamedTuple
 
 from game import map as level
+from game import textures
 
 DEFAULT_WIDTH = 320
 DEFAULT_HEIGHT = 240
 DEFAULT_FOV_DEG = 60.0
 
-# Flat placeholder colours per cell type. The real textures (game.textures,
-# T003) are not in this branch yet; T006 wires texture sampling in.
-CELL_COLOURS = {
-    "#": (96, 112, 128),   # wall - steel blue
-    "P": (176, 128, 64),   # pillar - amber
-    "D": (64, 128, 128),   # door - teal
+# Cell type -> texture name (game.textures). Walls, pillars and doors each
+# sample their own code-computed texture (T003); no image file is read.
+CELL_TEXTURES = {
+    "#": "wall",
+    "P": "pillar",
+    "D": "door",
 }
-BACKGROUND = (16, 16, 24)  # void above/below the wall strip (floor/ceiling = T006)
+BACKGROUND = (16, 16, 24)  # void fallback: horizon row of a ray that hits nothing
+
+# Textures are generated once and cached across frames (game.textures.get
+# recomputes on every call; the renderer caches so a frame does not regenerate).
+_tex_cache = {}
+
+
+def _tex(name):
+    """Return the named texture grid, cached after the first generation."""
+    if name not in _tex_cache:
+        _tex_cache[name] = textures.get(name)
+    return _tex_cache[name]
 
 # Safety bound on DDA steps. The level is enclosed by walls, so a ray always
 # hits well within this; the bound only guards against a degenerate ray.
@@ -142,26 +154,90 @@ def cast_rays(pos, angle_deg, width=DEFAULT_WIDTH, fov_deg=DEFAULT_FOV_DEG,
 
 def render_frame(pos, angle_deg, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT,
                  fov_deg=DEFAULT_FOV_DEG, open_doors=()):
-    """Render walls into an RGB frame buffer; return (frame, z_buffer).
+    """Render walls, floor and ceiling into an RGB frame buffer.
 
     frame: list of ``height`` rows; ``frame[y][x]`` is an (r, g, b) tuple.
     z_buffer: list of ``width`` floats — the perpendicular distance to the wall
     in each column, the depth buffer sprite occlusion (T007) tests against.
+
+    Walls and closed doors are drawn as textured strips (T005 geometry, T003
+    textures). Below and above each strip the floor and ceiling are cast per
+    pixel with the row-distance method and sampled from the floor/ceiling
+    textures (T006).
     """
     hits = cast_rays(pos, angle_deg, width, fov_deg, open_doors)
-    frame: list[list[tuple[int, int, int]]] = [
-        [BACKGROUND] * width for _ in range(height)
-    ]
+
+    # Per-column wall geometry: the strip's row span, perpendicular distance,
+    # texture name and fractional texture column. None where a ray hits nothing.
+    strips: list = []
     z_buffer: list[float] = []
-    for x, hit in enumerate(hits):
+    for hit in hits:
         if hit is None:
             z_buffer.append(math.inf)
+            strips.append(None)
             continue
         z_buffer.append(hit.perp)
-        colour = CELL_COLOURS[hit.cell]
         line_height = height / hit.perp
         draw_start = max(0, int((height - line_height) / 2))
         draw_end = min(height, int((height + line_height) / 2))
+        strips.append((draw_start, draw_end, hit.perp,
+                       CELL_TEXTURES[hit.cell], hit.wall_x))
+
+    frame: list[list[tuple[int, int, int]]] = [
+        [BACKGROUND] * width for _ in range(height)
+    ]
+
+    # Floor and ceiling casting (row-distance method). For each screen row the
+    # perpendicular distance to the floor/ceiling plane gives the world step
+    # across the camera plane; every pixel the wall strips do not cover samples
+    # the floor (below the horizon) or ceiling (above) texture at its world
+    # position. The horizon row (p == 0) is left to the wall strips.
+    rad = math.radians(angle_deg)
+    dir_x, dir_y = math.cos(rad), math.sin(rad)
+    half = math.tan(math.radians(fov_deg) / 2)
+    plane_x, plane_y = -math.sin(rad) * half, math.cos(rad) * half
+    ray0_x, ray0_y = dir_x - plane_x, dir_y - plane_y  # camera_x == -1
+    ray1_x, ray1_y = dir_x + plane_x, dir_y + plane_y  # camera_x == +1
+    floor_tex = _tex("floor")
+    ceil_tex = _tex("ceiling")
+    size = textures.SIZE
+    for y in range(height):
+        p = y - height / 2
+        if p == 0:
+            continue
+        if p > 0:
+            row_distance = (0.5 * height) / p
+            tex = floor_tex
+        else:
+            row_distance = (0.5 * height) / -p
+            tex = ceil_tex
+        step_x = row_distance * (ray1_x - ray0_x) / width
+        step_y = row_distance * (ray1_y - ray0_y) / width
+        fx = pos[0] + row_distance * ray0_x
+        fy = pos[1] + row_distance * ray0_y
+        row = frame[y]
+        for x in range(width):
+            strip = strips[x]
+            if strip is not None and strip[0] <= y < strip[1]:
+                fx += step_x
+                fy += step_y
+                continue  # a wall strip covers this pixel
+            cx = math.floor(fx)
+            cy = math.floor(fy)
+            row[x] = tex[int((fy - cy) * size) % size][int((fx - cx) * size) % size]
+            fx += step_x
+            fy += step_y
+
+    # Wall strips, sampled from each cell's texture (T003).
+    for x, strip in enumerate(strips):
+        if strip is None:
+            continue
+        draw_start, draw_end, perp, tex_name, wall_x = strip
+        tex = _tex(tex_name)
+        line_height = height / perp
+        tex_col = int(wall_x * size) % size
         for y in range(draw_start, draw_end):
-            frame[y][x] = colour
+            tex_row = int((y - draw_start) * size / line_height) % size
+            frame[y][x] = tex[tex_row][tex_col]
+
     return frame, z_buffer
