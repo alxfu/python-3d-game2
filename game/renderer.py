@@ -6,8 +6,8 @@ renderer is unit-testable headless.
 
 T005 casts walls and closed doors and fills the per-column z-buffer. T006 adds
 per-pixel floor/ceiling casting (row-distance method) and samples the T003
-code-computed textures for walls, floor and ceiling. Billboarded sprites
-(T007) are out of scope.
+code-computed textures for walls, floor and ceiling. T007 adds billboarded
+sprites (``draw_sprites``) drawn with z-buffer occlusion.
 
 Angle convention matches ``game.movement``: degrees, 0 = east (+x), increasing
 clockwise because screen y grows downward.
@@ -17,7 +17,7 @@ import math
 from typing import NamedTuple
 
 from game import map as level
-from game import textures
+from game import sprites, textures
 
 DEFAULT_WIDTH = 320
 DEFAULT_HEIGHT = 240
@@ -42,6 +42,17 @@ def _tex(name):
     if name not in _tex_cache:
         _tex_cache[name] = textures.get(name)
     return _tex_cache[name]
+
+
+# Sprites are generated once and cached across frames, for the same reason.
+_sprite_cache = {}
+
+
+def _sprite(name):
+    """Return the named sprite grid, cached after the first generation."""
+    if name not in _sprite_cache:
+        _sprite_cache[name] = sprites.sprite(name)
+    return _sprite_cache[name]
 
 
 # Safety bound on DDA steps. The level is enclosed by walls, so a ray always
@@ -242,3 +253,64 @@ def render_frame(pos, angle_deg, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT,
             frame[y][x] = tex[tex_row][tex_col]
 
     return frame, z_buffer
+
+
+def draw_sprites(frame, z_buffer, pos, angle_deg, sprite_list,
+                 width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT,
+                 fov_deg=DEFAULT_FOV_DEG):
+    """Draw billboarded sprites into ``frame`` with z-buffer occlusion (T007).
+
+    ``frame`` and ``z_buffer`` are the outputs of ``render_frame``; ``frame``
+    is mutated in place. ``sprite_list`` is an iterable of ``(name, x, y)``
+    where ``name`` is a placement-table string resolved by ``game.sprites``.
+
+    Each sprite is one world cell tall, centred on the horizon, and drawn
+    farthest-first so nearer sprites overwrite farther ones. A sprite column
+    is drawn only where its depth is strictly less than that column's
+    z-buffer entry, so walls and closed doors occlude it. Pixels equal to the
+    transparency sentinel are skipped (AC4: the grids are code-computed).
+    """
+    rad = math.radians(angle_deg)
+    dir_x, dir_y = math.cos(rad), math.sin(rad)
+    half = math.tan(math.radians(fov_deg) / 2)
+    plane_x, plane_y = -math.sin(rad) * half, math.cos(rad) * half
+    inv_det = 1.0 / (plane_x * dir_y - dir_x * plane_y)
+
+    # Transform each sprite into camera space; drop those behind the camera.
+    billboards: list[tuple[float, float, str]] = []
+    for name, sx, sy in sprite_list:
+        rel_x = sx - pos[0]
+        rel_y = sy - pos[1]
+        transform_x = inv_det * (dir_y * rel_x - dir_x * rel_y)
+        depth = inv_det * (-plane_y * rel_x + plane_x * rel_y)
+        if depth <= 0:
+            continue  # behind the camera
+        billboards.append((depth, transform_x, name))
+
+    # Draw farthest first so nearer sprites overwrite farther ones.
+    billboards.sort(key=lambda b: b[0], reverse=True)
+
+    for depth, transform_x, name in billboards:
+        grid = _sprite(name)
+        grid_h = len(grid)
+        grid_w = len(grid[0])
+        screen_x = int((width / 2) * (1 + transform_x / depth))
+        sprite_height = abs(int(height / depth))
+        if sprite_height <= 0:
+            continue  # too far to be visible
+        draw_start_y = -sprite_height // 2 + height // 2
+        draw_end_y = sprite_height // 2 + height // 2
+        quad_start_x = screen_x - sprite_height // 2
+        y0 = max(0, draw_start_y)
+        y1 = min(height, draw_end_y)
+        x0 = max(0, quad_start_x)
+        x1 = min(width, quad_start_x + sprite_height)
+        for x in range(x0, x1):
+            if depth >= z_buffer[x]:
+                continue  # a wall or closed door is closer in this column
+            tex_x = int((x - quad_start_x) * grid_w / sprite_height) % grid_w
+            for y in range(y0, y1):
+                tex_y = int((y - draw_start_y) * grid_h / sprite_height) % grid_h
+                colour = grid[tex_y][tex_x]
+                if colour != sprites.TRANSPARENT:
+                    frame[y][x] = colour
