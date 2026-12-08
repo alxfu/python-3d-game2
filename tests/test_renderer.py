@@ -1,23 +1,34 @@
-"""T005: DDA raycast + door occlusion + z-buffer.
+"""T005/T006: DDA raycast, door occlusion, z-buffer, floor/ceiling textures.
 
 Expected values are hand-computed from the approved level grid (spec.md
 "Level layout") and the module's geometry (60-degree FOV camera plane,
-perpendicular-distance DDA). Axis-aligned rays are exact in binary floating
-point; rays through cos/sin of non-axis angles use pytest.approx with a tight
-tolerance because of ~1e-16 platform noise. Angle convention matches
-game.movement: degrees, 0 = east (+x), increasing clockwise (screen y grows
-downward).
+perpendicular-distance DDA, row-distance floor/ceiling casting). Axis-aligned
+rays are exact in binary floating point; rays through cos/sin of non-axis
+angles use pytest.approx with a tight tolerance because of ~1e-16 platform
+noise. Angle convention matches game.movement: degrees, 0 = east (+x),
+increasing clockwise (screen y grows downward).
 """
+
+import builtins
 
 import pytest
 
-from game import renderer
+from game import renderer, textures
 
 # The player start cell centre, in the start room (spec.md: S at (3,3)).
 START = (3.5, 3.5)
 W = 320
 H = 240
 CENTER = W // 2  # 160, the middle column (camera_x == 0)
+
+# The code-computed texture palettes (game.textures). The renderer must sample
+# these in the right screen region; the sets let the tests assert a pixel is a
+# shade of the intended texture without re-deriving the sampling formula.
+FLOOR_COLORS = {px for row in textures.get("floor") for px in row}
+CEIL_COLORS = {px for row in textures.get("ceiling") for px in row}
+WALL_COLORS = {px for row in textures.get("wall") for px in row}
+DOOR_COLORS = {px for row in textures.get("door") for px in row}
+PILLAR_COLORS = {px for row in textures.get("pillar") for px in row}
 
 
 # --- DDA raycast: perpendicular distance is correct -------------------
@@ -159,31 +170,95 @@ def test_frame_is_height_rows_of_width_rgb_tuples():
             assert all(isinstance(c, int) and 0 <= c <= 255 for c in pixel)
 
 
-def test_wall_strip_is_centered_with_background_above_below():
+def test_wall_strip_is_centered_with_ceiling_above_floor_below():
     # AC1: the centre column of an east-facing view (closed door ahead) shows a
-    # wall strip through the middle of the screen and background at top and
-    # bottom (the strip is ~53 px tall, centred, so rows 0 and 239 are void).
+    # wall strip through the middle of the screen, ceiling texture at the top
+    # and floor texture at the bottom (the strip is ~53 px tall, centred on
+    # row 120, so rows 0 and 239 are ceiling/floor, not void).
     frame, _ = renderer.render_frame(START, 0.0, W, H)
-    assert frame[H // 2][CENTER] != renderer.BACKGROUND
-    assert frame[0][CENTER] == renderer.BACKGROUND
-    assert frame[H - 1][CENTER] == renderer.BACKGROUND
+    assert frame[H // 2][CENTER] not in FLOOR_COLORS | CEIL_COLORS
+    assert frame[0][CENTER] in CEIL_COLORS
+    assert frame[H - 1][CENTER] in FLOOR_COLORS
 
 
-def test_wall_strip_uses_the_cell_colour():
-    # AC1: the renderer distinguishes cell types. Facing east (closed door) the
-    # screen centre is the door colour; facing west (wall) it is the wall colour.
+def test_wall_strip_uses_the_cell_texture():
+    # AC1: the renderer distinguishes cell types by texture. Facing east (closed
+    # door) the screen centre is a door-texture shade; facing west (wall) it is
+    # a wall-texture shade.
     door_frame, _ = renderer.render_frame(START, 0.0, W, H)
     wall_frame, _ = renderer.render_frame(START, 180.0, W, H)
-    assert door_frame[H // 2][CENTER] == renderer.CELL_COLOURS["D"]
-    assert wall_frame[H // 2][CENTER] == renderer.CELL_COLOURS["#"]
+    assert door_frame[H // 2][CENTER] in DOOR_COLORS
+    assert wall_frame[H // 2][CENTER] in WALL_COLORS
 
 
 def test_closer_wall_produces_taller_strip_than_farther_wall():
     # AC1 geometry: a nearer wall subtends a taller strip. Facing west the wall
     # is at perp 2.5; facing east the door is at perp 4.5. The west view must
-    # paint more non-background pixels in the centre column.
+    # paint more wall-texture pixels (neither floor nor ceiling shade) in the
+    # centre column than the east view.
     west, _ = renderer.render_frame(START, 180.0, W, H)
     east, _ = renderer.render_frame(START, 0.0, W, H)
-    west_count = sum(1 for y in range(H) if west[y][CENTER] != renderer.BACKGROUND)
-    east_count = sum(1 for y in range(H) if east[y][CENTER] != renderer.BACKGROUND)
+    fc = FLOOR_COLORS | CEIL_COLORS
+    west_count = sum(1 for y in range(H) if west[y][CENTER] not in fc)
+    east_count = sum(1 for y in range(H) if east[y][CENTER] not in fc)
     assert west_count > east_count
+
+
+# --- T006: floor and ceiling texture casting --------------------------
+
+
+def test_floor_region_below_the_wall_strip_is_floor_texture():
+    # AC1/AC4: below the wall strip the frame is the code-computed floor
+    # texture (two dark-slate shades), never the void background.
+    frame, _ = renderer.render_frame(START, 0.0, W, H)
+    bottom = {frame[H - 1][x] for x in range(W)}
+    assert bottom, "bottom row rendered nothing"
+    assert bottom <= FLOOR_COLORS, f"bottom row is not floor texture: {bottom}"
+
+
+def test_ceiling_region_above_the_wall_strip_is_ceiling_texture():
+    # AC1/AC4: above the wall strip the frame is the code-computed ceiling
+    # texture (two dark-blue shades), never the void background.
+    frame, _ = renderer.render_frame(START, 0.0, W, H)
+    top = {frame[0][x] for x in range(W)}
+    assert top, "top row rendered nothing"
+    assert top <= CEIL_COLORS, f"top row is not ceiling texture: {top}"
+
+
+def test_bottom_center_pixel_is_the_floor_grid_line():
+    # Hand-computed: from (3.5,3.5) facing east the bottom-centre pixel casts
+    # to floor cell (4,3) at texel (32,32); the floor grid line is (54,60,68).
+    frame, _ = renderer.render_frame(START, 0.0, W, H)
+    assert frame[H - 1][CENTER] == (54, 60, 68)
+
+
+def test_top_center_pixel_is_the_ceiling_grid_line():
+    # Hand-computed: the top-centre pixel casts to ceiling texel (32,32);
+    # the ceiling grid line is (42,50,74).
+    frame, _ = renderer.render_frame(START, 0.0, W, H)
+    assert frame[0][CENTER] == (42, 50, 74)
+
+
+def test_floor_and_ceiling_at_a_diagonal_angle():
+    # Edge: a 45-degree view casts floor/ceiling across cell diagonals; the
+    # top row is still ceiling texture and the bottom row floor texture.
+    frame, _ = renderer.render_frame(START, 45.0, W, H)
+    assert {frame[0][x] for x in range(W)} <= CEIL_COLORS
+    assert {frame[H - 1][x] for x in range(W)} <= FLOOR_COLORS
+
+
+def test_open_door_reveals_the_pillar_texture():
+    # AC1: with the door (8,3) open the centre column shows the pillar texture
+    # (amber) instead of the closed door.
+    frame, _ = renderer.render_frame(START, 0.0, W, H, open_doors={(8, 3)})
+    assert frame[H // 2][CENTER] in PILLAR_COLORS
+
+
+def test_render_frame_reads_no_files(monkeypatch):
+    # AC4: rendering reads no image files; every texture is code-computed.
+    def no_open(*args, **kwargs):
+        raise AssertionError("render_frame must not read files")
+
+    monkeypatch.setattr(builtins, "open", no_open)
+    frame, _ = renderer.render_frame(START, 0.0, W, H)
+    assert len(frame) == H
