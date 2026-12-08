@@ -179,10 +179,14 @@ def test_ac4_sprite_generation_reads_no_files(monkeypatch):
 
 
 def test_ac4_repo_contains_no_image_asset_files():
-    # AC4: the repo contains no image asset files anywhere.
+    # AC4: the repo contains no image asset files anywhere. Dependency and
+    # build trees (.venv, __pycache__, ...) are gitignored installs, not repo
+    # content, so they are skipped — pygame-ce itself ships example images.
+    skip = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache",
+            ".worktrees", "node_modules", "build", "dist", "vendor"}
     offenders = []
     for path in ROOT.rglob("*"):
-        if ".git" in path.parts:
+        if skip & set(path.parts):
             continue
         if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".svg"}:
             offenders.append(str(path.relative_to(ROOT)))

@@ -77,10 +77,14 @@ def test_ac9_generation_reads_no_file(monkeypatch):
 
 
 def test_ac9_repo_contains_no_audio_asset_files():
-    # AC9: the repo contains no audio asset files anywhere.
+    # AC9: the repo contains no audio asset files anywhere. Dependency and
+    # build trees (.venv, __pycache__, ...) are gitignored installs, not repo
+    # content, so they are skipped — pygame-ce itself ships example .wav files.
+    skip = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache",
+            ".worktrees", "node_modules", "build", "dist", "vendor"}
     offenders = []
     for path in REPO_ROOT.rglob("*"):
-        if ".git" in path.parts:
+        if skip & set(path.parts):
             continue
         if path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
             offenders.append(str(path.relative_to(REPO_ROOT)))

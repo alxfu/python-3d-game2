@@ -70,6 +70,7 @@ def test_python_m_game_smoke_exits_zero_headless():
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr
     assert "smoke ok" in proc.stdout
@@ -90,7 +91,9 @@ def test_gate_script_runs_ruff_pytest_and_the_smoke_line():
     assert "uv run ruff check ." in text
     assert "uv run pytest -q" in text
     assert "uv run python -m game --smoke" in text
-    assert 'SDL_VIDEODRIVER="dummy"' in text or "SDL_VIDEODRIVER=dummy" in text
+    # The gate exports the dummy SDL drivers so the smoke line runs headless.
+    assert 'export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"' in text
+    assert 'export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-dummy}"' in text
 
 
 def test_only_main_imports_pygame():
