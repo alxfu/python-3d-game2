@@ -211,14 +211,15 @@ def test_ac8_wall_blocks_line_of_sight():
 
 def test_sprite_list_uses_placement_names_and_cell_centres():
     # Conductor contract: draw_sprites takes (name, x, y) with
-    # placement-table names; entities supplies the live pickup list.
+    # placement-table names; entities supplies the live pickup list
+    # (plus, since T009, the eight enemies).
     state = entities.new_state()
     sprites = entities.sprite_list(state)
     assert ("health cell", 5.5, 1.5) in sprites
     assert ("ammo cell", 1.5, 5.5) in sprites
-    assert len(sprites) == 8
+    assert len(sprites) == 16  # 8 pickups + 8 enemies
     # Collected pickups drop out of the list.
     state.player.x, state.player.y = 5.5, 1.5
     entities.step(state, entities.Inputs())
     assert ("health cell", 5.5, 1.5) not in entities.sprite_list(state)
-    assert len(entities.sprite_list(state)) == 7
+    assert len(entities.sprite_list(state)) == 15
