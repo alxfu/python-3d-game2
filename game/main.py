@@ -19,6 +19,7 @@ import wave
 import pygame
 
 from game import audio, entities, menu, renderer
+from game.version import version_string
 
 WINDOW_WIDTH = 640
 WINDOW_HEIGHT = 480
@@ -239,9 +240,13 @@ def smoke_run():
 
 
 def main(argv=None):
-    """Entry point: ``--smoke`` runs the headless smoke and returns 0;
+    """Entry point: ``--version`` prints the version and returns 0 without
+    opening a window; ``--smoke`` runs the headless smoke and returns 0;
     otherwise the interactive game loop runs."""
     args = list(sys.argv[1:] if argv is None else argv)
+    if "--version" in args:
+        print(version_string())
+        return 0
     if "--smoke" in args:
         smoke_run()
         print("smoke ok")
